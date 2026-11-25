@@ -168,6 +168,7 @@ class TradeData(BaseData):
     price: float = 0
     volume: float = 0
     datetime: Datetime | None = None
+    mark: str = ""                         # trigger mark of the order (成交原因)
 
     def __post_init__(self) -> None:
         """"""
