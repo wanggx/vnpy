@@ -335,18 +335,76 @@ class MainEngine:
             return []
 
     def close(self) -> None:
+        """关闭主引擎，并按接口/子引擎记录耗时，便于排查关窗卡顿。
+
+        先关 gateway / engine（事件引擎仍在跑，``write_log`` 能进界面），
+        最后再停事件引擎。
         """
-        Make sure every gateway and app is closed properly before
-        programme exit.
-        """
-        # Stop event engine first to prevent new timer event.
+        slow_sec: float = 5.0
+        self.write_log(_("开始关闭主引擎"))
+        t_all: float = time.perf_counter()
+
+        for gateway_name, gateway in list(self.gateways.items()):
+            self.write_log(_("开始关闭接口：{}").format(gateway_name))
+            t0: float = time.perf_counter()
+            try:
+                gateway.close()
+            except Exception as ex:  # noqa: BLE001 - 关闭阶段不阻断其余接口
+                self.write_log(
+                    _("接口关闭异常：{} {}：{}").format(
+                        gateway_name, type(ex).__name__, ex
+                    )
+                )
+            elapsed: float = time.perf_counter() - t0
+            if elapsed >= slow_sec:
+                self.write_log(
+                    _("接口关闭较慢：{}，耗时 {:.3f}s").format(
+                        gateway_name, elapsed
+                    )
+                )
+            else:
+                self.write_log(
+                    _("接口关闭完成：{}，耗时 {:.3f}s").format(
+                        gateway_name, elapsed
+                    )
+                )
+
+        for engine_name, engine in list(self.engines.items()):
+            self.write_log(_("开始关闭引擎：{}").format(engine_name))
+            t0 = time.perf_counter()
+            try:
+                engine.close()
+            except Exception as ex:  # noqa: BLE001
+                self.write_log(
+                    _("引擎关闭异常：{} {}：{}").format(
+                        engine_name, type(ex).__name__, ex
+                    )
+                )
+            elapsed = time.perf_counter() - t0
+            if elapsed >= slow_sec:
+                self.write_log(
+                    _("引擎关闭较慢：{}，耗时 {:.3f}s").format(
+                        engine_name, elapsed
+                    )
+                )
+            else:
+                self.write_log(
+                    _("引擎关闭完成：{}，耗时 {:.3f}s").format(
+                        engine_name, elapsed
+                    )
+                )
+
+        total: float = time.perf_counter() - t_all
+        if total >= slow_sec:
+            self.write_log(
+                _("主引擎关闭较慢，总耗时 {:.3f}s").format(total)
+            )
+        else:
+            self.write_log(
+                _("主引擎关闭完成，总耗时 {:.3f}s").format(total)
+            )
+
         self.event_engine.stop()
-
-        for engine in self.engines.values():
-            engine.close()
-
-        for gateway in self.gateways.values():
-            gateway.close()
 
 
 class LogEngine(BaseEngine):

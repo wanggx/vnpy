@@ -272,6 +272,8 @@ class MainWindow(QtWidgets.QMainWindow):
         )
 
         if reply == QtWidgets.QMessageBox.StandardButton.Yes:
+            self.main_engine.write_log(_("用户确认退出，开始关闭界面与主引擎"))
+
             for widget in self.widgets.values():
                 widget.close()
 
