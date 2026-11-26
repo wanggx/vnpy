@@ -3,9 +3,11 @@ Implements main window of the trading platform.
 """
 
 from types import ModuleType
+import os
 import webbrowser
 from functools import partial
 from importlib import import_module
+from threading import Event, Thread
 from typing import TypeVar, cast
 from collections.abc import Callable
 
@@ -262,6 +264,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:
         """
         Call main engine close function before exit.
+
+        关窗在独立线程执行，超时则 ``os._exit``，避免管道/重连卡住导致
+        窗口没了、进程还在、下次再开又堆一个实例。
         """
         reply = QtWidgets.QMessageBox.question(
             self,
@@ -282,9 +287,41 @@ class MainWindow(QtWidgets.QMainWindow):
 
             self.save_window_setting("custom")
 
-            self.main_engine.close()
+            close_timeout_sec: float = 15.0
+            done = Event()
+
+            def _close_main_engine() -> None:
+                try:
+                    self.main_engine.close()
+                except Exception as ex:  # noqa: BLE001 - 退出阶段不阻断强退
+                    try:
+                        self.main_engine.write_log(
+                            _("主引擎关闭异常：{}：{}").format(type(ex).__name__, ex)
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
+                finally:
+                    done.set()
+
+            Thread(
+                target=_close_main_engine,
+                name="main-engine-close",
+                daemon=True,
+            ).start()
+
+            if not done.wait(close_timeout_sec):
+                try:
+                    self.main_engine.write_log(
+                        _("主引擎关闭超时 {:.0f}s，强制结束进程").format(close_timeout_sec)
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                event.accept()
+                os._exit(1)
 
             event.accept()
+            # 兜底：非 daemon 线程偶发残留时，短暂延迟后仍强制退出
+            QtCore.QTimer.singleShot(3000, lambda: os._exit(0))
         else:
             event.ignore()
 

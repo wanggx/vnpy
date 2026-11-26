@@ -142,10 +142,12 @@ class EventEngine:
     def stop(self) -> None:
         """
         Stop event engine.
+
+        join 带超时，避免关窗时线程卡死导致整个进程无法退出。
         """
         self._active = False
-        self._timer.join()
-        self._thread.join()
+        self._timer.join(timeout=5)
+        self._thread.join(timeout=5)
 
     def put(self, event: Event) -> None:
         """
