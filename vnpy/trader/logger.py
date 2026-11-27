@@ -40,8 +40,8 @@ level: int = SETTINGS["log.level"]
 logger.remove()
 
 
-# Add console output
-if SETTINGS["log.console"]:
+# Add console output（pythonw 下 sys.stdout 为 None，不能挂 console sink）
+if SETTINGS["log.console"] and sys.stdout is not None:
     logger.add(sink=sys.stdout, level=level, format=format)
 
 
