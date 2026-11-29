@@ -113,6 +113,60 @@ def _activate_existing_window() -> bool:
     return True
 
 
+def install_pyqtgraph_lifecycle_guards() -> None:
+    """挡住 pyqtgraph 在构造和销毁途中被 Qt 回调。
+
+    QGraphicsWidget 构造时就会调用 sizeHint / boundingRect，而这些属性要等
+    Python ``__init__`` 后半段才赋值；对象销毁时属性又先被清掉。回调打在
+    半成品上会抛 AttributeError。异常钩子若当场弹窗，会在绘图栈里重入事件
+    循环，Qt 随后 abort，界面直接消失。
+    """
+    if getattr(install_pyqtgraph_lifecycle_guards, "_installed", False):
+        return
+
+    try:
+        from pyqtgraph.graphicsItems.GraphicsWidget import GraphicsWidget
+        from pyqtgraph.graphicsItems.LabelItem import LabelItem
+        from pyqtgraph.graphicsItems.PlotCurveItem import PlotCurveItem
+    except Exception:  # noqa: BLE001 - 未安装 pyqtgraph 时不影响主界面
+        logger.warning("pyqtgraph 生命周期防护未装上，曲线图仍可能在重绘时崩溃")
+        return
+
+    install_pyqtgraph_lifecycle_guards._installed = True  # type: ignore[attr-defined]
+
+    original_size_hint = LabelItem.sizeHint
+    original_widget_bounds = GraphicsWidget.boundingRect
+    original_curve_bounds = PlotCurveItem.boundingRect
+
+    def size_hint(self: LabelItem, hint: QtCore.Qt.SizeHint, constraint: QtCore.QSizeF | None = None) -> QtCore.QSizeF:
+        if not hasattr(self, "_sizeHint"):
+            return QtCore.QSizeF(0, 0)
+        try:
+            return original_size_hint(self, hint, constraint)
+        except (AttributeError, RuntimeError):
+            return QtCore.QSizeF(0, 0)
+
+    def widget_bounds(self: GraphicsWidget) -> QtCore.QRectF:
+        if not hasattr(self, "_previousGeometry"):
+            return QtCore.QRectF()
+        try:
+            return original_widget_bounds(self)
+        except (AttributeError, RuntimeError):
+            return QtCore.QRectF()
+
+    def curve_bounds(self: PlotCurveItem) -> QtCore.QRectF:
+        if not hasattr(self, "_boundingRect"):
+            return QtCore.QRectF()
+        try:
+            return original_curve_bounds(self)
+        except (AttributeError, RuntimeError):
+            return QtCore.QRectF()
+
+    LabelItem.sizeHint = size_hint  # type: ignore[method-assign]
+    GraphicsWidget.boundingRect = widget_bounds  # type: ignore[method-assign]
+    PlotCurveItem.boundingRect = curve_bounds  # type: ignore[method-assign]
+
+
 def create_qapp(
     app_name: str = "VeighNa Trader",
     single_instance: bool = True,
@@ -148,8 +202,36 @@ def create_qapp(
             app_name
         )
 
+    # 曲线图在 Qt 构造控件时就会回调 Python。先装上防护，再接管异常钩子。
+    install_pyqtgraph_lifecycle_guards()
+
     # Exception Handling
     exception_widget: ExceptionWidget = ExceptionWidget()
+    exception_lock = threading.Lock()
+    pending_exceptions: list[str] = []
+    exception_flush_posted = False
+
+    def queue_exception_dialog(msg: str) -> None:
+        """合并后放到下一轮事件循环再弹窗。
+
+        主线程若在 sizeHint / paint 里同步 show()，会重入 Qt 并 abort。
+        """
+        nonlocal exception_flush_posted
+        with exception_lock:
+            pending_exceptions.append(msg)
+            if exception_flush_posted:
+                return
+            exception_flush_posted = True
+
+        def flush() -> None:
+            nonlocal exception_flush_posted
+            with exception_lock:
+                text = "\n\n".join(pending_exceptions)
+                pending_exceptions.clear()
+                exception_flush_posted = False
+            exception_widget.signal.emit(text)
+
+        QtCore.QTimer.singleShot(0, flush)
 
     def excepthook(
         exc_type: type[BaseException],
@@ -161,7 +243,7 @@ def create_qapp(
         sys.__excepthook__(exc_type, exc_value, exc_traceback)
 
         msg: str = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
-        exception_widget.signal.emit(msg)
+        queue_exception_dialog(msg)
 
     sys.excepthook = excepthook
 
@@ -172,6 +254,7 @@ def create_qapp(
             sys.__excepthook__(args.exc_type, args.exc_value, args.exc_traceback)
 
         msg: str = "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback))
+        # 信号跨线程是队列连接，槽在主线程下一轮执行，不会卡在绘图栈里。
         exception_widget.signal.emit(msg)
 
     threading.excepthook = threading_excepthook
