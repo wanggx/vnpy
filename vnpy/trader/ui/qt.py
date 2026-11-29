@@ -197,6 +197,9 @@ class ExceptionWidget(QtWidgets.QWidget):
 
         self.msg_edit: QtWidgets.QTextEdit = QtWidgets.QTextEdit()
         self.msg_edit.setReadOnly(True)
+        self.msg_edit.setStyleSheet(
+            "QTextEdit { background-color: #19232d; color: #e6e6e6; }"
+        )
 
         copy_button: QtWidgets.QPushButton = QtWidgets.QPushButton(_("复制"))
         copy_button.clicked.connect(self._copy_text)

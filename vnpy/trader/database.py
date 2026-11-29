@@ -157,3 +157,20 @@ def get_database() -> BaseDatabase:
     # Create database object from module
     database = module.Database()
     return database
+
+
+def close_database() -> None:
+    """关掉当前进程的数据库连接，并放开库文件。
+
+    窗口关闭后进程还会再活一会儿。连接若留到解释器退出才析构，
+    这段时间再启动会打不开同一个 duckdb 文件。
+    """
+    global database
+    db: BaseDatabase | None = database
+    database = None
+    if db is None:
+        return
+    closer = getattr(db, "close", None)
+    if not callable(closer):
+        return
+    closer()

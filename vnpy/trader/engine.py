@@ -394,6 +394,14 @@ class MainEngine:
                     )
                 )
 
+        try:
+            from .database import close_database
+            close_database()
+        except Exception as ex:  # noqa: BLE001 - 退出阶段不阻断事件引擎停止
+            self.write_log(
+                _("数据库关闭异常：{}：{}").format(type(ex).__name__, ex)
+            )
+
         total: float = time.perf_counter() - t_all
         if total >= slow_sec:
             self.write_log(
