@@ -238,12 +238,32 @@ def create_qapp(
         exc_value: BaseException,
         exc_traceback: types.TracebackType | None
     ) -> None:
-        """Show exception detail with QMessageBox."""
-        logger.opt(exception=(exc_type, exc_value, exc_traceback)).critical("Main thread exception")
+        """主线程未捕获异常：记日志、尽量提示，然后强制结束进程。
+
+        不可只弹窗不退出：启动阶段若还没进 ``qapp.exec``，定时器弹窗不会跑；
+        同时 ``EventEngine`` 等非守护线程会把 ``pythonw`` 拖成无界面僵尸进程，
+        并继续占用 DuckDB / 单实例互斥锁。
+        """
+        logger.opt(exception=(exc_type, exc_value, exc_traceback)).critical(
+            "Main thread exception"
+        )
         sys.__excepthook__(exc_type, exc_value, exc_traceback)
 
-        msg: str = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
-        queue_exception_dialog(msg)
+        msg: str = "".join(
+            traceback.format_exception(exc_type, exc_value, exc_traceback)
+        )
+        try:
+            # 阻塞式对话框：不依赖主事件循环，启动失败时也能看到原因。
+            QtWidgets.QMessageBox.critical(
+                None,
+                _("触发异常"),
+                msg if len(msg) <= 4000 else msg[:4000] + "\n...",
+            )
+        except Exception:  # noqa: BLE001 - 提示失败也必须退出
+            logger.exception("failed to show main-thread exception dialog")
+
+        # 立刻结束：atexit 会释单实例锁；勿用 sys.exit，避免再被非守护线程拖住。
+        os._exit(1)
 
     sys.excepthook = excepthook
 
